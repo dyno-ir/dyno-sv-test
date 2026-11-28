@@ -1,0 +1,6 @@
+{
+  "artifacts": [
+    "Testing/Temporary/LastTest.log",
+    "bench_*.json"
+  ]
+}
