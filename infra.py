@@ -17,8 +17,8 @@ DYNO_BUILD = Path(os.environ.get("DYNO_BUILD", DYNO_ROOT / "build"))
 DYNO_WORK = Path(os.environ.get("DYNO_WORK", DYNO_ROOT / "work"))
 DYNO_SV = DYNO_BUILD / "tools" / "dyno-sv" / "dyno-sv"
 FLOW = DYNO_ROOT / "tools" / "dyno-opt" / "dyno-ir" / "flow.dyno"
-SCRIPT = DYNO_ROOT / "tools" / "dyno-opt" / "dyno-ir" / "script.dyno"
-SIM_HARNESS = TEST_DIR / "sim_harness.dyno"
+RTL_SIM_FLOW = DYNO_ROOT / "tools" / "dyno-sv" / "dyno-ir" / "rtl_sim_flow.dyno"
+GL_SIM_FLOW = DYNO_ROOT / "tools" / "dyno-sv" / "dyno-ir" / "gl_sim_flow.dyno"
 XILINX = DYNO_ROOT / "tools" / "dyno-opt" / "dyno-ir" / "xilinx"
 SKY130 = DYNO_ROOT / "tools" / "dyno-opt" / "dyno-ir" / "sky130_fd_sc_hd.dyno"
 EXAMPLE_MEMORIES = (
@@ -209,9 +209,9 @@ def write_script(path, lines):
 def make_rtl_flow(
     work, top_regex, header="sim_header.h", design="design.dyno", top_name="Top"
 ):
-    text = SCRIPT.read_text()
-    text = text.replace("test/SoomRV/sim/sim_header_golden.h", str(Path(work) / header))
-    text = text.replace('"topName": "GTop"', f'"topName": "{top_name}"')
+    text = RTL_SIM_FLOW.read_text()
+    text = text.replace('"path": "sim_header.h"', f'"path": "{Path(work) / header}"')
+    text = text.replace('"topName": "Top"', f'"topName": "{top_name}"')
     text = text.replace('"path": "design.dyno"', f'"path": "{Path(work) / design}"')
     if top_regex:
         text = text.replace(
@@ -240,7 +240,7 @@ def make_gl_sim_flow(
     tech, checkpoint, work, top_regex, header="sim_header.h", design="design2.dyno"
 ):
     config = TECH[tech]
-    text = SIM_HARNESS.read_text()
+    text = GL_SIM_FLOW.read_text()
     replacements = {
         '"post_lower_cfg.dyno"': f'"{checkpoint}"',
         '"tools/dyno-opt/dyno-ir/xilinx/flipflops.dyno"': f'"{config["flipflops"]}"',

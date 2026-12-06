@@ -170,6 +170,7 @@ public:
   }
 
   int run(StringRef name) {
+    top->initial();
     bus().init();
     uint64_t cycles = 0;
     bool busFailed = false;

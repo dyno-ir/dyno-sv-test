@@ -301,19 +301,11 @@ def cosim(args, work):
     if golden["status"] != "ok":
         return golden
     checkpoint = work / "synth" / "xilinx" / "post_lower_cfg.dyno"
-    text = (HERE / "script_sim_harness.dyno").read_text()
-    replacements = {
-        '"sv/soomrv/': f'"{REPO}/src/',
-        '"post_lower_cfg.dyno"': f'"{checkpoint}"',
-        '"tools/dyno-opt/dyno-ir/xilinx/flipflops.dyno"': f'"{infra.XILINX / "flipflops.dyno"}"',
-        '"tools/dyno-opt/dyno-ir/xilinx/memories.dyno"': f'"{infra.XILINX / "memories.dyno"}"',
-        'DUMP_SIM_HEADER_PASS map("path": "sim_header.h")': f'DUMP_SIM_HEADER_PASS map("path": "{work / "sim_header.h"}")',
-        'DUMP_PASS map("path": "design2.dyno")': f'DUMP_PASS map("path": "{work / "design2.dyno"}")',
-    }
-    for old_text, new_text in replacements.items():
-        text = text.replace(old_text, new_text)
+    prefix = (HERE / "script_sim_harness.dyno").read_text()
+    prefix = prefix.replace('"sv/soomrv/', f'"{REPO}/src/')
+    flow = infra.make_gl_sim_flow("xilinx", checkpoint, work, "Top")
     harness = work / "harness.dyno"
-    harness.write_text(text)
+    harness.write_text(prefix + flow.read_text())
     result = infra.run(
         f"{infra.DYNO_SV} script {harness} {infra.FLOW}",
         work / "harness.log",
