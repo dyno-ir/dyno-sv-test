@@ -26,6 +26,8 @@ class Program:
     halt: int = infra.HALT_ADDR
     cycles: int | None = None
     benchmark: bool = False
+    allow_partial: bool = False
+    allow_partial_gl: bool = False
 
 
 def build(program, work, timeout):
@@ -141,6 +143,8 @@ def build(program, work, timeout):
             halt=program.halt,
             cycles=program.cycles,
             benchmark=program.benchmark,
+            allow_partial=program.allow_partial,
+            allow_partial_gl=program.allow_partial_gl,
         ),
         None,
     )
@@ -203,7 +207,7 @@ def riscv_test_programs(
     return programs
 
 
-def coremark(arch, cycles):
+def coremark(arch, cycles, allow_partial=False):
     root = infra.PROGRAMS_DIR / "coremark"
     coremark = root / "coremark"
     return Program(
@@ -229,6 +233,8 @@ def coremark(arch, cycles):
             f"HALT_ADDR={infra.HALT_ADDR}",
         ],
         benchmark=True,
+        allow_partial=allow_partial,
+        allow_partial_gl=True,
         arch=arch,
         cycles=cycles,
     )

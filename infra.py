@@ -73,6 +73,8 @@ class BuiltProgram:
     halt: int
     cycles: int | None
     benchmark: bool
+    allow_partial: bool = False
+    allow_partial_gl: bool = False
 
 
 @dataclass
@@ -97,6 +99,7 @@ class JobResult:
     output: str | None = None
     cycles: int | None = None
     benchmark: bool = False
+    allow_partial: bool = False
     mismatch_lines: int = 0
     instret: int | None = None
     error: str | None = None
@@ -314,6 +317,7 @@ def run_commands(
     cycle_cap=None,
     summary_prefix=None,
     allow_partial=False,
+    partial_field="allow_partial",
 ):
     commands = []
     for item in items:
@@ -338,7 +342,7 @@ def run_commands(
                 program=item,
                 cycles=limit,
                 summary_prefix=summary_prefix,
-                allow_partial=allow_partial,
+                allow_partial=allow_partial and getattr(item, partial_field),
             )
         )
     if not commands:
@@ -388,11 +392,7 @@ def run_commands(
             if summary is None or "failed=true" in summary:
                 status = "failed"
             elif "partial=true" in summary:
-                status = (
-                    "partial"
-                    if command.allow_partial and command.program.benchmark
-                    else "failed"
-                )
+                status = "partial" if command.allow_partial else "failed"
             else:
                 status = "ok"
             job.status = status
@@ -400,6 +400,7 @@ def run_commands(
             job.output = output
             job.cycles = command.cycles
             job.benchmark = command.program.benchmark
+            job.allow_partial = command.allow_partial
         else:
             mismatch_lines = text.count("mismatch")
             match = re.search(r"instret:\s+(\d+)", text)
@@ -578,6 +579,7 @@ def generic_gl_sim(
         cycle_cap=cycles,
         summary_prefix=summary_prefix,
         allow_partial=True,
+        partial_field="allow_partial_gl",
     )
     result["phase"] = "gl_sim"
     return result
@@ -594,7 +596,7 @@ def compare_sims(rtl, gl):
             mismatches.append({"name": program["name"], "reason": "missing rtl"})
             continue
         if program.get("status") == "partial":
-            if program.get("benchmark"):
+            if program.get("allow_partial"):
                 continue
             mismatches.append({"name": program["name"], "reason": "partial"})
             continue
