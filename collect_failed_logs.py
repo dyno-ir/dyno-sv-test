@@ -31,16 +31,16 @@ def collect(build, out, workspace):
             continue
         for target in data.get("targets", {}).values():
             for synth in target.get("synth", {}).values():
-                if synth.get("status") != "ok":
+                if synth.get("status") != "passed":
                     copy_log(synth.get("log"), workspace, out, seen)
             for key in ("sim", "gl_sim"):
                 sim = target.get(key)
                 if not sim:
                     continue
-                if sim.get("status") not in ("ok", "partial"):
+                if sim.get("status") not in ("passed", "partial"):
                     copy_log(sim.get("log"), workspace, out, seen)
                 for program in sim.get("programs", []):
-                    if program.get("status") not in ("ok", "partial"):
+                    if program.get("status") not in ("passed", "partial"):
                         copy_log(program.get("log"), workspace, out, seen)
 
 

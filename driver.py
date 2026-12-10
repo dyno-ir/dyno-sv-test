@@ -1,6 +1,7 @@
 import argparse
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -20,25 +21,12 @@ def discover_targets():
 
 
 def load_target(name):
-    path = DESIGNS / name / "run.py"
-    spec = importlib.util.spec_from_file_location(f"dyno_sv_target_{name}", path)
+    spec = importlib.util.spec_from_file_location(
+        f"dyno_sv_target_{name}", DESIGNS / name / "run.py"
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def target_failed(target):
-    for synth in target.get("synth", {}).values():
-        if synth.get("status") != "ok":
-            return True
-    for key in ("sim", "gl_sim"):
-        sim = target.get(key)
-        if sim and sim.get("status") not in ("ok", "partial"):
-            return True
-    comparison = target.get("comparison")
-    if comparison and comparison.get("status") != "ok":
-        return True
-    return False
 
 
 def main():
@@ -50,40 +38,60 @@ def main():
     parser.add_argument("--synth-timeout", type=int, default=1800)
     parser.add_argument("--sim-timeout", type=int, default=3600)
     parser.add_argument("--gl-timeout", type=int, default=3600)
-    parser.add_argument("--gl-checkpoint", default="post_techmap.dyno")
     parser.add_argument("--cosim-timeout", type=int, default=3600)
     parser.add_argument("--sim-cycles", type=int, default=100000)
     parser.add_argument("--gl-cycles", type=int, default=100000)
     parser.add_argument("--cosim-cycles", type=int, default=100000)
+    parser.add_argument("--workers", type=int, default=None)
+    parser.add_argument("--benchmark", action="store_true")
     parser.add_argument("--list", action="store_true")
-    parser.add_argument("--dry-run", action="store_true", help="Print commands instead of executing them.")
-    parser.add_argument("--out", default="bench.json", help="Write benchmark JSON to this file.")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--out", default="bench.json")
     args = parser.parse_args()
 
     targets = discover_targets()
     if args.list:
-        for name in targets:
-            print(name)
+        print("\n".join(targets))
         return 0
-
     selected = args.targets or targets
+    if not selected:
+        sys.stderr.write("no targets selected\n")
+        return 1
+    unknown = [name for name in selected if name not in targets]
+    if unknown:
+        sys.stderr.write(f"unknown targets: {', '.join(unknown)}\n")
+        return 1
+    args.workers = (
+        1 if args.benchmark or os.environ.get("DYNO_BENCHMARK") == "1" else args.workers
+    )
+    if args.workers is None:
+        args.workers = int(os.environ.get("DYNO_WORKERS", infra.available_cpus()))
+    args.workers = max(1, args.workers)
     infra.DRY_RUN = args.dry_run
-    run = {"targets": {}}
-    failed = False
+    tasks = []
+    errors = {}
     for name in selected:
         infra.progress(f"=== {name} ===")
-        target = load_target(name).run(args)
-        run["targets"][name] = target
+        try:
+            tasks.extend(load_target(name).tasks(args))
+        except Exception as exc:
+            errors[name] = exc
+            infra.progress(f"could not schedule {name}: {exc}")
+    results = infra.Scheduler(args.workers).run(tasks)
+    outputs = {}
+    failed = False
+    for name in selected:
+        outcome = results.get(f"{name}:target")
+        if outcome is None or outcome.data is None:
+            outcome = infra.failed_target(name, errors.get(name))
+        outputs[name] = outcome.data.to_dict()
         if not args.dry_run:
-            if target_failed(target):
-                infra.progress(f"result: {infra.status_text('failed')}")
-                failed = True
-            else:
-                infra.progress(f"result: {infra.status_text('ok')}")
+            infra.progress(f"result: {infra.status_text(outcome.status)}")
+            failed = failed or not outcome.passed
     if not args.dry_run:
-        out = Path(args.out)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(run, indent=2) + "\n")
+        path = Path(args.out)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"targets": outputs}, indent=2) + "\n")
         return 1 if failed else 0
     return 0
 

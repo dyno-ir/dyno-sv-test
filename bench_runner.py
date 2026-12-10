@@ -11,36 +11,38 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 MEMORY_FREE_MIN = 0.25
+SUBMODULE_UPDATE = ("submodule", "update", "--init", "--recursive", "--checkout")
 
 
 def busy_jiffies():
-    with open("/proc/stat") as f:
-        values = [int(x) for x in f.readline().split()[1:]]
+    with open("/proc/stat") as stream:
+        values = [int(value) for value in stream.readline().split()[1:]]
     return sum(values) - values[3] - values[4]
 
 
 def memory_free():
-    with open("/proc/meminfo") as f:
-        values = {}
-        for line in f:
-            name, value = line.split(":", 1)
-            values[name] = int(value.split()[0])
+    with open("/proc/meminfo") as stream:
+        values = {line.split(":", 1)[0]: int(line.split()[0]) for line in stream}
     return values["MemAvailable"] / values["MemTotal"]
 
 
 def system_busy(base, start, args):
     elapsed = time.monotonic() - start
-    cpu = (busy_jiffies() - base) / (elapsed * os.sysconf("SC_CLK_TCK"))
-    return cpu > args.cores + args.margin
+    return (busy_jiffies() - base) / (
+        elapsed * os.sysconf("SC_CLK_TCK")
+    ) > args.cores + args.margin
 
 
 def run_command(cmd, cwd, log, args):
+    env = os.environ.copy()
+    env["DYNO_WORKERS"] = str(args.cores)
+    env["CTEST_PARALLEL_LEVEL"] = str(args.cores)
+    env["DYNO_BENCHMARK"] = "1" if args.cores == 1 else "0"
     with open(log, "w") as stream:
         proc = subprocess.Popen(
-            cmd, cwd=str(cwd), stdout=stream, stderr=subprocess.STDOUT
+            cmd, cwd=str(cwd), stdout=stream, stderr=subprocess.STDOUT, env=env
         )
         base, start = busy_jiffies(), time.monotonic()
-        clk = os.sysconf("SC_CLK_TCK")
         while proc.poll() is None:
             try:
                 proc.wait(timeout=args.poll)
@@ -52,7 +54,7 @@ def run_command(cmd, cwd, log, args):
                     except subprocess.TimeoutExpired:
                         proc.kill()
                     return None, "busy"
-        return proc.returncode, None
+    return proc.returncode, None
 
 
 def git(repo, *args, check=True):
@@ -62,9 +64,6 @@ def git(repo, *args, check=True):
     if check and result.returncode:
         raise SystemExit(result.stderr.strip())
     return result.stdout.strip()
-
-
-SUBMODULE_UPDATE = ("submodule", "update", "--init", "--recursive", "--checkout")
 
 
 class BenchRunner:
@@ -77,27 +76,22 @@ class BenchRunner:
         self.records = json.loads(self.runs.read_text()) if self.runs.exists() else []
         if not isinstance(self.records, list):
             raise SystemExit(f"expected a list in {self.runs}")
-        path = self.repo / "artifacts.json"
+        artifacts = self.repo / "artifacts.json"
         self.patterns = (
-            json.loads(path.read_text())["artifacts"] if path.exists() else []
+            json.loads(artifacts.read_text())["artifacts"] if artifacts.exists() else []
         )
 
     def record(self, commit, duration, status, tmp=None):
-        tests = (
-            [
-                {
-                    "id": case.get("name", ""),
-                    "status": (
-                        "failed"
-                        if any(child.tag in ("failure", "error") for child in case)
-                        else "passed"
-                    ),
-                }
-                for case in ET.parse(tmp / "junit.xml").getroot().iter("testcase")
-            ]
-            if tmp and (tmp / "junit.xml").exists()
-            else []
-        )
+        tests = []
+        if tmp and (tmp / "junit.xml").exists():
+            for case in ET.parse(tmp / "junit.xml").getroot().iter("testcase"):
+                failed = any(child.tag in ("failure", "error") for child in case)
+                tests.append(
+                    {
+                        "id": case.get("name", ""),
+                        "status": "failed" if failed else "passed",
+                    }
+                )
         self.records.append(
             {
                 "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -117,8 +111,7 @@ class BenchRunner:
                     for path in root.glob(pattern):
                         if path.is_file():
                             shutil.copy2(
-                                path,
-                                dest / "__".join(path.relative_to(root).parts),
+                                path, dest / "__".join(path.relative_to(root).parts)
                             )
         rels = [
             str(path.relative_to(self.repo))
@@ -156,12 +149,12 @@ class BenchRunner:
         git(self.source, *SUBMODULE_UPDATE)
         shutil.rmtree(self.workdir, ignore_errors=True)
         start = time.monotonic()
-        for cmd in (
+        for command in (
             ["cmake", "-S", str(self.source), "-B", str(self.workdir)]
             + shlex.split(self.args.configure_args),
             ["cmake", "--build", str(self.workdir)] + shlex.split(self.args.build_args),
         ):
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(command, capture_output=True, text=True)
             if result.returncode:
                 sys.stderr.write(result.stdout + result.stderr)
                 self.record(commit, time.monotonic() - start, "failed")
@@ -184,10 +177,7 @@ class BenchRunner:
             if rc is None and reason == "busy":
                 return None
             self.record(
-                commit,
-                time.monotonic() - start,
-                "failed" if rc else "passed",
-                tmp,
+                commit, time.monotonic() - start, "failed" if rc else "passed", tmp
             )
         return rc
 
@@ -196,15 +186,15 @@ class BenchRunner:
             return 0
         if git(self.source, "status", "--porcelain"):
             raise SystemExit("working tree is not clean")
-        branch = git(self.source, "symbolic-ref", "--short", "HEAD", check=False)
-        if not branch:
-            branch = git(
-                self.source,
-                "symbolic-ref",
-                "--short",
-                "refs/remotes/origin/HEAD",
-                check=False,
-            )
+        branch = git(
+            self.source, "symbolic-ref", "--short", "HEAD", check=False
+        ) or git(
+            self.source,
+            "symbolic-ref",
+            "--short",
+            "refs/remotes/origin/HEAD",
+            check=False,
+        )
         if not branch:
             raise SystemExit("cannot determine source branch")
         branch = (
@@ -213,10 +203,12 @@ class BenchRunner:
         git(self.source, "checkout", branch)
         git(self.source, "pull", "--ff-only")
         commits = git(self.source, "rev-list", "--reverse", "HEAD").splitlines()
-        recorded = {run.get("commit") for run in self.records}
+        recorded = {record.get("commit") for record in self.records}
         failed = False
         try:
-            for commit in (c for c in commits if c not in recorded):
+            for commit in commits:
+                if commit in recorded:
+                    continue
                 rc = self.run_commit(commit)
                 if rc is None:
                     return 0

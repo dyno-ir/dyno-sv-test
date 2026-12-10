@@ -4,13 +4,11 @@ from pathlib import Path
 import infra
 
 AS_FLAGS = ["-mabi=ilp32"]
-
+CC_FLAGS = ["-mabi=ilp32", "-nostdlib", "-ffreestanding", "-O2", "-include", "stddef.h"]
 RISCV_TESTS = infra.PROGRAMS_DIR / "riscv-tests"
 RISCV_ISA = RISCV_TESTS / "isa"
 RISCV_MACROS = RISCV_ISA / "macros" / "scalar"
 RISCV_TEST_HEADER_DIR = infra.PROGRAMS_DIR
-
-CC_FLAGS = ["-mabi=ilp32", "-nostdlib", "-ffreestanding", "-O2", "-include", "stddef.h"]
 
 
 @dataclass
@@ -30,20 +28,36 @@ class Program:
     allow_partial_gl: bool = False
 
 
+@dataclass
+class TestSpec:
+    categories: list[str]
+    exclude: list[str]
+    arch: str
+    extra_sources: list[Path] | None = None
+    linker: Path | None = None
+    entry: str = "mytest"
+    include: list[Path] | None = None
+    mmio: int = infra.MMIO_BASE
+    halt: int = infra.HALT_ADDR
+    header_dir: Path = RISCV_TEST_HEADER_DIR
+    cycles: int = 1_000_000
+
+
 def build(program, work, timeout):
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
+    defines = [f"-D{define}" for define in program.defines]
+    includes = [f"-I{path}" for path in program.include]
     objects = []
-    for source in program.sources:
-        source = Path(source)
+    for source in map(Path, program.sources):
         obj = work / f"{program.name}_{source.stem}.o"
         if source.suffix in (".c", ".cc", ".cpp"):
             command = [
                 "riscv32-elf-gcc",
                 *CC_FLAGS,
                 f"-march={program.arch}",
-                *[f"-D{define}" for define in program.defines],
-                *[f"-I{path}" for path in program.include],
+                *defines,
+                *includes,
                 "-c",
                 str(source),
                 "-o",
@@ -56,8 +70,8 @@ def build(program, work, timeout):
                 "assembler-with-cpp",
                 f"-march={program.arch}",
                 *AS_FLAGS,
-                *[f"-D{define}" for define in program.defines],
-                *[f"-I{path}" for path in program.include],
+                *defines,
+                *includes,
                 "-c",
                 str(source),
                 "-o",
@@ -68,7 +82,7 @@ def build(program, work, timeout):
                 "riscv32-elf-as",
                 f"-march={program.arch}",
                 *AS_FLAGS,
-                *[f"-I{path}" for path in program.include],
+                *includes,
                 "-o",
                 str(obj),
                 str(source),
@@ -76,10 +90,9 @@ def build(program, work, timeout):
         result = infra.run(
             command, work / f"{program.name}_{source.stem}_as.log", work, timeout
         )
-        if result["status"] != "ok":
-            return None, result
+        if not result.passed:
+            return result
         objects.append(obj)
-
     elf = work / f"{program.name}.elf"
     libgcc_log = work / f"{program.name}_libgcc.log"
     result = infra.run(
@@ -93,38 +106,28 @@ def build(program, work, timeout):
         work,
         timeout,
     )
-    if result["status"] != "ok":
-        return None, result
+    if not result.passed:
+        return result
     libgcc = libgcc_log.read_text().strip() if libgcc_log.exists() else "<libgcc>"
-    if program.linker:
-        command = [
+    linker = ["-T", str(program.linker)] if program.linker else ["-Ttext=0"]
+    result = infra.run(
+        [
             "riscv32-elf-ld",
             "--no-relax",
-            "-T",
-            str(program.linker),
+            *linker,
             "-e",
             program.entry,
             *objects,
             libgcc,
             "-o",
             str(elf),
-        ]
-    else:
-        command = [
-            "riscv32-elf-ld",
-            "--no-relax",
-            "-Ttext=0",
-            "-e",
-            program.entry,
-            *objects,
-            libgcc,
-            "-o",
-            str(elf),
-        ]
-    result = infra.run(command, work / f"{program.name}_ld.log", work, timeout)
-    if result["status"] != "ok":
-        return None, result
-
+        ],
+        work / f"{program.name}_ld.log",
+        work,
+        timeout,
+    )
+    if not result.passed:
+        return result
     binary = work / f"{program.name}.bin"
     result = infra.run(
         ["riscv32-elf-objcopy", "-O", "binary", str(elf), str(binary)],
@@ -132,109 +135,88 @@ def build(program, work, timeout):
         work,
         timeout,
     )
-    if result["status"] != "ok":
-        return None, result
-    return (
-        infra.BuiltProgram(
-            name=program.name,
-            bin=str(binary),
-            elf=str(elf),
-            mmio=program.mmio,
-            halt=program.halt,
-            cycles=program.cycles,
-            benchmark=program.benchmark,
-            allow_partial=program.allow_partial,
-            allow_partial_gl=program.allow_partial_gl,
-        ),
-        None,
+    if not result.passed:
+        return result
+    return infra.Result(
+        data=infra.BuiltProgram(
+            program.name,
+            str(binary),
+            str(elf),
+            program.mmio,
+            program.halt,
+            program.cycles,
+            program.benchmark,
+            program.allow_partial,
+            program.allow_partial_gl,
+        )
     )
 
 
-def build_all(programs, work, timeout):
-    built = []
-    for program in programs:
-        result, error = build(program, work, timeout)
-        if error:
-            return None, error
-        built.append(result)
-    return built, None
-
-
-def riscv_test_programs(
-    categories,
-    exclude,
-    arch,
-    extra_sources=None,
-    linker=None,
-    entry="mytest",
-    include=None,
-    mmio=infra.MMIO_BASE,
-    halt=infra.HALT_ADDR,
-    header_dir=RISCV_TEST_HEADER_DIR,
-    cycles=1_000_000,
-):
+def riscv_test_programs(spec):
     programs = []
-    exclude = set(exclude)
-    for category in categories:
+    exclude = set(spec.exclude)
+    for category in spec.categories:
         for source in sorted((RISCV_ISA / category).glob("*.S")):
             test = source.stem
             if test in exclude:
                 continue
-            name = f"{category}-{test}"
-            sources = [source]
-            if extra_sources:
-                sources.extend(extra_sources)
+            sources = [source] + (spec.extra_sources or [])
             programs.append(
                 Program(
-                    name,
+                    f"{category}-{test}",
                     sources,
-                    entry=entry,
-                    linker=linker,
-                    include=[header_dir, RISCV_MACROS, *(include or [])],
+                    entry=spec.entry,
+                    linker=spec.linker,
+                    include=[spec.header_dir, RISCV_MACROS, *(spec.include or [])],
                     defines=[
                         "TEST_FUNC_NAME=mytest",
                         f'TEST_FUNC_TXT="{test}"',
                         "TEST_FUNC_RET=mytest_ret",
-                        f"MMIO_BASE={mmio}",
-                        f"HALT_ADDR={halt}",
+                        f"MMIO_BASE={spec.mmio}",
+                        f"HALT_ADDR={spec.halt}",
                     ],
-                    arch=arch,
-                    mmio=mmio,
-                    halt=halt,
-                    cycles=cycles,
+                    arch=spec.arch,
+                    mmio=spec.mmio,
+                    halt=spec.halt,
+                    cycles=spec.cycles,
                 )
             )
     return programs
 
 
-def coremark(arch, cycles, allow_partial=False):
+def coremark(
+    arch, cycles, allow_partial=False, mmio=infra.MMIO_BASE, halt=infra.HALT_ADDR
+):
     root = infra.PROGRAMS_DIR / "coremark"
-    coremark = root / "coremark"
+    repo = root / "coremark"
+    sources = [
+        root / "crt0.S",
+        root / "coremark_port.c",
+        root / "ee_printf.c",
+        repo / "core_list_join.c",
+        repo / "core_main.c",
+        repo / "core_matrix.c",
+        repo / "core_state.c",
+        repo / "core_util.c",
+    ]
     return Program(
         "coremark",
-        [
-            root / "crt0.S",
-            root / "coremark_port.c",
-            root / "ee_printf.c",
-            coremark / "core_list_join.c",
-            coremark / "core_main.c",
-            coremark / "core_matrix.c",
-            coremark / "core_state.c",
-            coremark / "core_util.c",
-        ],
+        sources,
         entry="_start",
         linker=root / "link.ld",
-        include=[coremark, coremark / "barebones"],
+        include=[repo, repo / "barebones"],
         defines=[
             "ITERATIONS=1",
             "HAS_FLOAT=0",
             'FLAGS_STR="-O2"',
-            f"MMIO_BASE={infra.MMIO_BASE}",
-            f"HALT_ADDR={infra.HALT_ADDR}",
+            f"MMIO_BASE={mmio}",
+            f"HALT_ADDR={halt}",
         ],
         benchmark=True,
         allow_partial=allow_partial,
         allow_partial_gl=True,
         arch=arch,
         cycles=cycles,
+        mmio=mmio,
+        halt=halt,
     )
