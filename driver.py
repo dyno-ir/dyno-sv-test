@@ -71,12 +71,11 @@ def main():
     tasks = []
     errors = {}
     for name in selected:
-        infra.progress(f"=== {name} ===")
         try:
             tasks.extend(load_target(name).tasks(args))
         except Exception as exc:
             errors[name] = exc
-            infra.progress(f"could not schedule {name}: {exc}")
+            infra.progress(f"{name}: could not schedule: {exc}")
     results = infra.Scheduler(args.workers).run(tasks)
     outputs = {}
     failed = False
@@ -86,7 +85,9 @@ def main():
             outcome = infra.failed_target(name, errors.get(name))
         outputs[name] = outcome.data.to_dict()
         if not args.dry_run:
-            infra.progress(f"result: {infra.status_text(outcome.status)}")
+            infra.progress(
+                f"{name}: result: {infra.status_text(outcome.status)}"
+            )
             failed = failed or not outcome.passed
     if not args.dry_run:
         path = Path(args.out)

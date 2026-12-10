@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from contextvars import ContextVar
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,6 +57,7 @@ _COLORS = {
     PARTIAL: "\033[33m",
 }
 _RESET = "\033[0m"
+_CURRENT_TARGET = ContextVar("dyno_sv_test_target", default=None)
 
 
 class Record:
@@ -228,6 +230,14 @@ class TaskGraph:
         return name
 
 
+def _run_task(task, results):
+    token = _CURRENT_TARGET.set(task.name.split(":", 1)[0])
+    try:
+        return task.run(results)
+    finally:
+        _CURRENT_TARGET.reset(token)
+
+
 class Scheduler:
     def __init__(self, workers=None):
         self.workers = max(
@@ -257,7 +267,7 @@ class Scheduler:
                     task = ready.pop(0)
                     remaining.remove(task)
                     started = time.monotonic()
-                    running[pool.submit(task.run, results)] = (task, started)
+                    running[pool.submit(_run_task, task, results)] = (task, started)
                 if not running:
                     break
                 done, _ = wait(running, return_when=FIRST_COMPLETED)
@@ -285,9 +295,13 @@ def status_text(status):
     )
 
 
-def progress(message):
-    if not DRY_RUN:
-        print(message, file=sys.stderr, flush=True)
+def progress(message, target=None):
+    if DRY_RUN:
+        return
+    target = target if target is not None else _CURRENT_TARGET.get()
+    if target:
+        message = f"{target}: {message}"
+    print(message, file=sys.stderr, flush=True)
 
 
 def phase(label, result, extra=None):
@@ -317,7 +331,9 @@ def run(cmd, log, cwd, timeout):
     log.parent.mkdir(parents=True, exist_ok=True)
     argv = shlex.split(cmd) if isinstance(cmd, str) else [str(value) for value in cmd]
     if DRY_RUN:
-        print("CMD:", shlex.join(argv), flush=True)
+        target = _CURRENT_TARGET.get()
+        prefix = f"{target}: " if target else ""
+        print(f"{prefix}CMD: {shlex.join(argv)}", flush=True)
         return Result(PASSED, 0.0, str(log))
     start = time.monotonic()
     try:
