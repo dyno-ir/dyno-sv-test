@@ -1,6 +1,6 @@
 #pragma once
 
-#include "aig/LogicContext.h"
+#include "logic/LogicContext.h"
 #include "dyno/Context.h"
 #include "dyno/FatContext.h"
 #include "hw/HWContext.h"
