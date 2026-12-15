@@ -1,6 +1,6 @@
 #pragma once
 
-#include "aig/AIGContext.h"
+#include "aig/LogicContext.h"
 #include "dyno/Context.h"
 #include "dyno/FatContext.h"
 #include "hw/HWContext.h"
@@ -113,7 +113,7 @@ public:
     ctx.add<dyno::MetaDialectContext>();
     ctx.add<dyno::OpDialectContext>();
     ctx.add<dyno::HWDialectContext>();
-    ctx.add<dyno::AIGDialectContext>();
+    ctx.add<dyno::LogicDialectContext>();
     ctx.add<dyno::TypeDialectContext>();
     ctx.getCtx<dyno::TypeDialectContext>().baseTypeNames.registerDialect(
         dyno::DIALECT_HW, dyno::hw::hwTypeDialectTypeNames);
