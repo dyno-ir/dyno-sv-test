@@ -2,5 +2,8 @@
   "artifacts": [
     "Testing/Temporary/LastTest.log",
     "bench_*.json"
+  ],
+  "results": [
+    "work/*/synth/*/post_*.dyno"
   ]
 }

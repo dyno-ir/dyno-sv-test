@@ -10,8 +10,11 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import visualize
+
 MEMORY_FREE_MIN = 0.25
 SUBMODULE_UPDATE = ("submodule", "update", "--init", "--recursive", "--checkout")
+ARTIFACTS_CONFIG = Path(__file__).resolve().parent / "artifacts.json"
 
 
 def busy_jiffies():
@@ -76,12 +79,38 @@ class BenchRunner:
         self.records = json.loads(self.runs.read_text()) if self.runs.exists() else []
         if not isinstance(self.records, list):
             raise SystemExit(f"expected a list in {self.runs}")
-        artifacts = self.repo / "artifacts.json"
-        self.patterns = (
-            json.loads(artifacts.read_text())["artifacts"] if artifacts.exists() else []
+        artifacts = (
+            json.loads(ARTIFACTS_CONFIG.read_text())
+            if ARTIFACTS_CONFIG.exists()
+            else {}
         )
+        self.patterns = artifacts.get("artifacts", [])
+        self.result_patterns = artifacts.get("results", [])
 
-    def record(self, commit, duration, status, tmp=None):
+    def copy_result_artifacts(self, tmp):
+        if tmp is None:
+            return []
+        root = self.repo / visualize.RESULTS_DIR
+        for pattern in self.result_patterns:
+            prefix_parts = []
+            for part in Path(pattern).parts:
+                if any(char in part for char in "*?["):
+                    break
+                prefix_parts.append(part)
+            prefix = Path(*prefix_parts) if prefix_parts else None
+            for search_root in (tmp, self.workdir, self.source):
+                for path in search_root.glob(pattern):
+                    if not path.is_file():
+                        continue
+                    rel = path.relative_to(search_root)
+                    if prefix is not None:
+                        rel = rel.relative_to(prefix)
+                    dest = root / rel
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(path, dest)
+        return [root] if root.exists() else []
+
+    def record(self, commit, duration, status, tmp=None, compile_s=None):
         tests = []
         if tmp and (tmp / "junit.xml").exists():
             for case in ET.parse(tmp / "junit.xml").getroot().iter("testcase"):
@@ -92,15 +121,17 @@ class BenchRunner:
                         "status": "failed" if failed else "passed",
                     }
                 )
-        self.records.append(
-            {
-                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "commit": commit,
-                "duration_s": duration,
-                "status": status,
-                "tests": tests,
-            }
-        )
+        timestamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        record = {
+            "timestamp": timestamp,
+            "commit": commit,
+            "duration_s": duration,
+            "status": status,
+            "tests": tests,
+        }
+        if compile_s is not None:
+            record["compile_s"] = compile_s
+        self.records.append(record)
         self.runs.write_text(json.dumps(self.records, indent=2) + "\n")
         dest = self.repo / "artifacts" / commit if tmp else None
         if dest:
@@ -113,10 +144,16 @@ class BenchRunner:
                             shutil.copy2(
                                 path, dest / "__".join(path.relative_to(root).parts)
                             )
-        rels = [
-            str(path.relative_to(self.repo))
-            for path in [self.runs] + ([dest] if dest else [])
-        ]
+        staged = [self.runs] + ([dest] if dest else []) + self.copy_result_artifacts(tmp)
+        rels = [str(path.relative_to(self.repo)) for path in staged]
+        if not self.args.no_viz:
+            try:
+                rels.extend(
+                    str(path.relative_to(self.repo))
+                    for path in visualize.generate(self.repo, self.source)
+                )
+            except Exception as exc:
+                sys.stderr.write(f"visualization failed: {exc}\n")
         git(self.repo, "add", "-A", "--", *rels)
         if (
             subprocess.run(
@@ -134,21 +171,20 @@ class BenchRunner:
             == 0
         ):
             return
-        git(
-            self.repo,
-            "commit",
-            "-m",
-            f"bench: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}",
-            "--",
-            *rels,
+        message = f"bench: {timestamp}"
+        source_message = git(
+            self.source, "show", "-s", "--format=%B", commit, check=False
         )
+        if source_message:
+            message += f"\n\n{source_message}"
+        git(self.repo, "commit", "-m", message, "--", *rels)
         git(self.repo, "push")
 
     def run_commit(self, commit):
         git(self.source, "checkout", commit)
         git(self.source, *SUBMODULE_UPDATE)
         shutil.rmtree(self.workdir, ignore_errors=True)
-        start = time.monotonic()
+        build_start = time.monotonic()
         for command in (
             ["cmake", "-S", str(self.source), "-B", str(self.workdir)]
             + shlex.split(self.args.configure_args),
@@ -157,8 +193,10 @@ class BenchRunner:
             result = subprocess.run(command, capture_output=True, text=True)
             if result.returncode:
                 sys.stderr.write(result.stdout + result.stderr)
-                self.record(commit, time.monotonic() - start, "failed")
+                compile_s = time.monotonic() - build_start
+                self.record(commit, compile_s, "failed", compile_s=compile_s)
                 return result.returncode
+        compile_s = time.monotonic() - build_start
         with tempfile.TemporaryDirectory(prefix="bench-") as tmp:
             tmp = Path(tmp)
             junit = tmp / "junit.xml"
@@ -177,7 +215,11 @@ class BenchRunner:
             if rc is None and reason == "busy":
                 return None
             self.record(
-                commit, time.monotonic() - start, "failed" if rc else "passed", tmp
+                commit,
+                time.monotonic() - start,
+                "failed" if rc else "passed",
+                tmp,
+                compile_s=compile_s,
             )
         return rc
 
@@ -202,7 +244,10 @@ class BenchRunner:
         )
         git(self.source, "checkout", branch)
         git(self.source, "pull", "--ff-only")
-        commits = git(self.source, "rev-list", "--reverse", "HEAD").splitlines()
+        rev_args = ["--reverse"]
+        if self.args.since:
+            rev_args.append(f"--since={self.args.since}")
+        commits = git(self.source, "rev-list", *rev_args, "HEAD").splitlines()
         recorded = {record.get("commit") for record in self.records}
         failed = False
         try:
@@ -234,4 +279,11 @@ if __name__ == "__main__":
         parser.add_argument(name, default=value, type=type(value))
     parser.add_argument("--workdir", required=True)
     parser.add_argument("--cores", type=int, default=1)
+    parser.add_argument("--since", default=None)
+    parser.add_argument(
+        "--no-viz",
+        dest="no_viz",
+        action="store_true",
+        help="disable generation of README/results visualizations",
+    )
     raise SystemExit(BenchRunner(parser.parse_args()).run())
