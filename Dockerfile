@@ -1,7 +1,7 @@
 
 FROM ubuntu:26.04
 
-ARG LLVM_VERSION=23
+ARG LLVM_VERSION=22
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV CC=clang-${LLVM_VERSION}
@@ -11,7 +11,7 @@ ENV LDFLAGS=-stdlib=libc++
 ENV PATH=/usr/local/bin:${PATH}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential \
+        make \
         git \
         autoconf \
         automake \
@@ -37,6 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libfl-dev \
         device-tree-compiler \
         ccache \
+        zstd \
         yosys \
         binutils-riscv64-unknown-elf \
         gcc-riscv64-unknown-elf \

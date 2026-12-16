@@ -13,6 +13,7 @@ from pathlib import Path
 import visualize
 
 MEMORY_FREE_MIN = 0.25
+MAX_ARTIFACT_BYTES = 100 * 1024 * 1024
 SUBMODULE_UPDATE = ("submodule", "update", "--init", "--recursive", "--checkout")
 ARTIFACTS_CONFIG = Path(__file__).resolve().parent / "artifacts.json"
 
@@ -25,7 +26,10 @@ def busy_jiffies():
 
 def memory_free():
     with open("/proc/meminfo") as stream:
-        values = {line.split(":", 1)[0]: int(line.split()[0]) for line in stream}
+        values = {
+            key.rstrip(":"): int(value)
+            for key, value, *_ in map(str.split, stream)
+        }
     return values["MemAvailable"] / values["MemTotal"]
 
 
@@ -69,6 +73,27 @@ def git(repo, *args, check=True):
     return result.stdout.strip()
 
 
+def store_artifact(src, dest):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    compressed = dest.with_name(dest.name + ".zst")
+    if src.stat().st_size <= MAX_ARTIFACT_BYTES:
+        compressed.unlink(missing_ok=True)
+        shutil.copy2(src, dest)
+        return dest
+    dest.unlink(missing_ok=True)
+    result = subprocess.run(
+        ["zstd", "-19", "-T0", "-q", "-f", str(src), "-o", str(compressed)],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode or compressed.stat().st_size > MAX_ARTIFACT_BYTES:
+        compressed.unlink(missing_ok=True)
+        reason = result.stderr.strip() or "compressed size exceeds limit"
+        sys.stderr.write(f"dropping oversized artifact {src}: {reason}\n")
+        return None
+    return compressed
+
+
 class BenchRunner:
     def __init__(self, args):
         self.args = args
@@ -105,9 +130,7 @@ class BenchRunner:
                     rel = path.relative_to(search_root)
                     if prefix is not None:
                         rel = rel.relative_to(prefix)
-                    dest = root / rel
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(path, dest)
+                    store_artifact(path, root / rel)
         return [root] if root.exists() else []
 
     def record(self, commit, duration, status, tmp=None, compile_s=None):
@@ -141,7 +164,7 @@ class BenchRunner:
                 for root in (tmp, self.workdir):
                     for path in root.glob(pattern):
                         if path.is_file():
-                            shutil.copy2(
+                            store_artifact(
                                 path, dest / "__".join(path.relative_to(root).parts)
                             )
         staged = [self.runs] + ([dest] if dest else []) + self.copy_result_artifacts(tmp)
@@ -171,12 +194,19 @@ class BenchRunner:
             == 0
         ):
             return
-        message = f"bench: {timestamp}"
-        source_message = git(
-            self.source, "show", "-s", "--format=%B", commit, check=False
+        source_subject = git(
+            self.source, "show", "-s", "--format=%s", commit, check=False
         )
-        if source_message:
-            message += f"\n\n{source_message}"
+        short_commit = commit[:7]
+        if source_subject:
+            message = f'bench: "{source_subject}" {short_commit}'
+        else:
+            message = f"bench: {short_commit}"
+        source_body = git(
+            self.source, "show", "-s", "--format=%b", commit, check=False
+        )
+        if source_body:
+            message += f"\n\n{source_body}"
         git(self.repo, "commit", "-m", message, "--", *rels)
         git(self.repo, "push")
 
@@ -263,6 +293,7 @@ class BenchRunner:
             shutil.rmtree(self.workdir, ignore_errors=True)
             git(self.source, "checkout", branch, check=False)
             git(self.source, *SUBMODULE_UPDATE, check=False)
+            git(self.source / "test/dyno-sv-test", "checkout", "main", check=False)
 
 
 if __name__ == "__main__":
