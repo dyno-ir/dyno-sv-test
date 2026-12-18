@@ -454,6 +454,7 @@ def build_testbench(build):
     libraries = [
         DYNO_BUILD / "lib/libcore.a",
         DYNO_BUILD / "lib/libhw.a",
+        DYNO_BUILD / "lib/libcoreSupport.a",
         DYNO_BUILD / "tools/dyno-sim/libfst.a",
     ]
     args = [

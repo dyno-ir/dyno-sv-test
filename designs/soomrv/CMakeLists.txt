@@ -40,6 +40,7 @@ endif()
 target_link_libraries(soomrv_cosim PRIVATE
   "${DYNO_BUILD}/lib/libcore.a"
   "${DYNO_BUILD}/lib/libhw.a"
+  "${DYNO_BUILD}/lib/libcoreSupport.a"
   "${DYNO_BUILD}/tools/dyno-sim/libfst.a"
   "${RISCV}/libriscv.a"
   "${RISCV}/libsoftfloat.a"
