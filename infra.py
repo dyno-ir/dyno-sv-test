@@ -393,7 +393,7 @@ def make_rtl_flow(spec):
     if spec.top_regex:
         text = text.replace(
             "meta.CHECK_PASS\nDUMP_SIM_HEADER_PASS",
-            f'meta.SELECT_MODULES_PASS map("regex": "{spec.top_regex}")\nmeta.CHECK_PASS\nDUMP_SIM_HEADER_PASS',
+            f'meta.SELECT_MODULES_PASS op.map("regex": "{spec.top_regex}")\nmeta.CHECK_PASS\nmeta.DUMP_SIM_HEADER_PASS',
         )
     return write_script(Path(spec.work) / "rtl_flow.dyno", text.splitlines())
 
@@ -403,12 +403,12 @@ def make_gl_synth_flow(tech, work, top_regex):
     return write_script(
         Path(work) / "gl_synth_flow.dyno",
         [
-            'CALL symbol("flow_completeFlow_generic")',
-            f'PARSE_DYNO_PASS map("path": "{flipflops}", "newModulesActive": "0")',
-            f'PARSE_DYNO_PASS map("path": "{memories}", "newModulesActive": "0")',
+            'op.CALL core.symbol("flow_completeFlow_generic")',
+            f'meta.PARSE_DYNO_PASS op.map("path": "{flipflops}", "newModulesActive": "0")',
+            f'meta.PARSE_DYNO_PASS op.map("path": "{memories}", "newModulesActive": "0")',
             "meta.POPULATE_INLINE_CACHES_PASS",
-            f'CALL symbol("{flow}")',
-            f'meta.SELECT_MODULES_PASS map("regex": "{top_regex}")',
+            f'op.CALL core.symbol("{flow}")',
+            f'meta.SELECT_MODULES_PASS op.map("regex": "{top_regex}")',
         ],
     )
 
@@ -420,9 +420,9 @@ def make_gl_sim_flow(spec):
         '"post_lower_cfg.dyno"': f'"{spec.checkpoint}"',
         '"tools/dyno-opt/dyno-ir/xilinx/flipflops.dyno"': f'"{flipflops}"',
         '"tools/dyno-opt/dyno-ir/xilinx/memories.dyno"': f'"{memories}"',
-        'meta.SELECT_MODULES_PASS map("regex": "Top")': f'meta.SELECT_MODULES_PASS map("regex": "{spec.top_regex}")',
-        'DUMP_SIM_HEADER_PASS map("path": "sim_header.h")': f'DUMP_SIM_HEADER_PASS map("path": "{Path(spec.work) / spec.header}")',
-        'DUMP_PASS map("path": "design2.dyno")': f'DUMP_PASS map("path": "{Path(spec.work) / spec.design}")',
+        'meta.SELECT_MODULES_PASS map("regex": "Top")': f'meta.SELECT_MODULES_PASS op.map("regex": "{spec.top_regex}")',
+        'DUMP_SIM_HEADER_PASS map("path": "sim_header.h")': f'meta.DUMP_SIM_HEADER_PASS op.map("path": "{Path(spec.work) / spec.header}")',
+        'DUMP_PASS map("path": "design2.dyno")': f'meta.DUMP_PASS op.map("path": "{Path(spec.work) / spec.design}")',
     }
     for old, new in replacements.items():
         text = text.replace(old, new)

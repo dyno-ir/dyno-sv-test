@@ -1,4 +1,4 @@
-PARSE_VERILOG_PASS map(
+meta.PARSE_VERILOG_PASS op.map(
   "arg0": "sv/soomrv/Config.sv",
   "arg1": "sv/soomrv/Include.sv",
   "arg2": "sv/soomrv/ExternalAXISim.sv",
