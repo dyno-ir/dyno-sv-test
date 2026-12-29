@@ -1,0 +1,9 @@
+*~
+.DS_store
+.clangd/
+.cache
+.vscode
+.*.sw?
+.sw?
+*.pyc
+__pycache__/

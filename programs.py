@@ -53,7 +53,7 @@ def build(program, work, timeout):
         obj = work / f"{program.name}_{source.stem}.o"
         if source.suffix in (".c", ".cc", ".cpp"):
             command = [
-                "riscv32-elf-gcc",
+                infra.RISCV_GCC,
                 *CC_FLAGS,
                 f"-march={program.arch}",
                 *defines,
@@ -65,7 +65,7 @@ def build(program, work, timeout):
             ]
         elif source.suffix == ".S":
             command = [
-                "riscv32-elf-gcc",
+                infra.RISCV_GCC,
                 "-x",
                 "assembler-with-cpp",
                 f"-march={program.arch}",
@@ -79,7 +79,7 @@ def build(program, work, timeout):
             ]
         else:
             command = [
-                "riscv32-elf-as",
+                infra.RISCV_AS,
                 f"-march={program.arch}",
                 *AS_FLAGS,
                 *includes,
@@ -97,7 +97,7 @@ def build(program, work, timeout):
     libgcc_log = work / f"{program.name}_libgcc.log"
     result = infra.run(
         [
-            "riscv32-elf-gcc",
+            infra.RISCV_GCC,
             f"-march={program.arch}",
             "-mabi=ilp32",
             "-print-libgcc-file-name",
@@ -112,7 +112,7 @@ def build(program, work, timeout):
     linker = ["-T", str(program.linker)] if program.linker else ["-Ttext=0"]
     result = infra.run(
         [
-            "riscv32-elf-ld",
+            *infra.RISCV_LD,
             "--no-relax",
             *linker,
             "-e",
@@ -130,7 +130,7 @@ def build(program, work, timeout):
         return result
     binary = work / f"{program.name}.bin"
     result = infra.run(
-        ["riscv32-elf-objcopy", "-O", "binary", str(elf), str(binary)],
+        [infra.RISCV_OBJCOPY, "-O", "binary", str(elf), str(binary)],
         work / f"{program.name}_objcopy.log",
         work,
         timeout,

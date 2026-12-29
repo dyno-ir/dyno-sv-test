@@ -44,6 +44,20 @@ def main():
     parser.add_argument("--cosim-cycles", type=int, default=100000)
     parser.add_argument("--workers", type=int, default=None)
     parser.add_argument("--benchmark", action="store_true")
+    parser.add_argument(
+        "--filter",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="only run matching tasks (e.g. gl_sim:*)",
+    )
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="skip matching tasks (e.g. coremark)",
+    )
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--out", default="bench.json")
@@ -72,7 +86,8 @@ def main():
     errors = {}
     for name in selected:
         try:
-            tasks.extend(load_target(name).tasks(args))
+            target_tasks = load_target(name).tasks(args)
+            tasks.extend(infra.select_tasks(target_tasks, f"{name}:target", args))
         except Exception as exc:
             errors[name] = exc
             infra.progress(f"{name}: could not schedule: {exc}")
@@ -92,7 +107,10 @@ def main():
     if not args.dry_run:
         path = Path(args.out)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"targets": outputs}, indent=2) + "\n")
+        report = {"targets": outputs}
+        if args.filter or args.exclude:
+            report["selection"] = {"filter": args.filter, "exclude": args.exclude}
+        path.write_text(json.dumps(report, indent=2) + "\n")
         return 1 if failed else 0
     return 0
 

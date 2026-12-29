@@ -8,7 +8,8 @@ import time
 from collections import Counter
 from contextvars import ContextVar
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Callable
 
@@ -37,6 +38,20 @@ SLANG = [
     "--allow-toplevel-iface-ports",
     "--default-lifetime-automatic",
 ]
+RISCV_PREFIXES = (
+    "riscv32-elf-",
+    "riscv32-unknown-elf-",
+    "riscv64-elf-",
+    "riscv64-unknown-elf-",
+)
+RISCV_PREFIX = next(
+    (prefix for prefix in RISCV_PREFIXES if shutil.which(f"{prefix}gcc")),
+    RISCV_PREFIXES[0],
+)
+RISCV_GCC = f"{RISCV_PREFIX}gcc"
+RISCV_AS = f"{RISCV_PREFIX}as"
+RISCV_LD = [f"{RISCV_PREFIX}ld", "-m", "elf32lriscv"]
+RISCV_OBJCOPY = f"{RISCV_PREFIX}objcopy"
 DRY_RUN = False
 MMIO_BASE = 0x10000000
 HALT_ADDR = 0x90000000
@@ -228,6 +243,37 @@ class TaskGraph:
         name = f"{self.prefix}:{suffix}"
         self.tasks.append(Task(name, run, tuple(deps), priority))
         return name
+
+
+def select_tasks(tasks, final, args):
+    if not args.filter and not args.exclude:
+        return tasks
+
+    def matches(name, patterns):
+        return any(fnmatchcase(f":{name}", f"*:{pattern}") for pattern in patterns)
+
+    by_name = {task.name: task for task in tasks}
+    deps = tuple(
+        dep
+        for dep in by_name[final].deps
+        if (not args.filter or matches(dep, args.filter))
+        and not matches(dep, args.exclude)
+    )
+    if not deps:
+        raise RuntimeError("no tasks selected")
+    by_name[final] = replace(by_name[final], deps=deps)
+    needed = set()
+    pending = [final]
+    while pending:
+        name = pending.pop()
+        if name not in needed:
+            needed.add(name)
+            pending.extend(by_name[name].deps)
+    return [task for name, task in by_name.items() if name in needed]
+
+
+def program_jobs(results, names):
+    return [results[name].data for name in names if name in results]
 
 
 def _run_task(task, results):
@@ -908,9 +954,13 @@ def generic_target_tasks(target, args):
     gl_names = add_runs(gl_programs, gl_tb_name, gl_spec, "gl_sim")
 
     def final_task(results):
-        sim = aggregate_programs([results[name].data for name in sim_names], "sim_run")
-        gl_sim = aggregate_programs([results[name].data for name in gl_names], "gl_sim")
-        synth = {tech: results[name].data for tech, name in synth_names.items()}
+        sim = aggregate_programs(program_jobs(results, sim_names), "sim_run")
+        gl_sim = aggregate_programs(program_jobs(results, gl_names), "gl_sim")
+        synth = {
+            tech: results[name].data
+            for tech, name in synth_names.items()
+            if name in results
+        }
         comparison = compare_sims(sim, gl_sim)
         result = TargetResult(target.name, synth, sim, gl_sim, comparison, PASSED)
         result.status = target_status(result)

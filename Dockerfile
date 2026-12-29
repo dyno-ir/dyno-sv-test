@@ -53,17 +53,11 @@ RUN curl -fsSL https://apt.llvm.org/llvm.sh -o /tmp/llvm.sh \
     && rm -f /tmp/llvm.sh \
     && rm -rf /var/lib/apt/lists/*
 
-RUN ln -sf /usr/bin/riscv64-unknown-elf-as /usr/local/bin/riscv32-elf-as \
-    && ln -sf /usr/bin/riscv64-unknown-elf-gcc /usr/local/bin/riscv32-elf-gcc \
-    && ln -sf /usr/bin/riscv64-unknown-elf-objcopy /usr/local/bin/riscv32-elf-objcopy \
-    && printf '#!/bin/sh\nexec /usr/bin/riscv64-unknown-elf-ld -m elf32lriscv "$@"\n' > /usr/local/bin/riscv32-elf-ld \
-    && chmod +x /usr/local/bin/riscv32-elf-ld
-
 RUN git config --system --add safe.directory '*'
 
 RUN clang-${LLVM_VERSION} --version \
     && clang++-${LLVM_VERSION} --version \
-    && riscv32-elf-gcc --version \
-    && riscv32-elf-ld --version \
+    && riscv64-unknown-elf-gcc --version \
+    && riscv64-unknown-elf-ld --version \
     && cmake --version \
     && yosys -V

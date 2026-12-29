@@ -33,6 +33,9 @@ target_include_directories(soomrv_cosim PRIVATE
 
 option(SOOMRV_FST "Write FST waveforms" OFF)
 target_compile_definitions(soomrv_cosim PRIVATE COSIM)
+if(RISCV_PREFIX)
+  target_compile_definitions(soomrv_cosim PRIVATE "TOOLCHAIN=\"${RISCV_PREFIX}\"")
+endif()
 if(SOOMRV_FST)
   target_compile_definitions(soomrv_cosim PRIVATE ENABLE_FST)
 endif()

@@ -32,6 +32,8 @@ if(NOT DYNO_SV_TARGETS)
     return()
 endif()
 
+find_program(DYNO_ABC_PATH NAMES yosys-abc abc)
+
 add_test(
     NAME dyno_sv_test
     COMMAND ${CMAKE_COMMAND} -E env
@@ -40,6 +42,7 @@ add_test(
         "LDFLAGS=${CMAKE_EXE_LINKER_FLAGS}"
         "DYNO_ROOT=${DYNO_SV_TEST_DIR}/../.."
         "DYNO_BUILD=${CMAKE_BINARY_DIR}"
+        "DYNO_ABC_PATH=${DYNO_ABC_PATH}"
         python3 "${DYNO_SV_TEST_DIR}/driver.py"
         --targets ${DYNO_SV_TARGETS}
         --out "${CMAKE_BINARY_DIR}/bench_all.json"

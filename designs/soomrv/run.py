@@ -120,6 +120,7 @@ def compile_cosim(work, timeout, jobs):
         f"-DSOOMRV_HEADERS_DIR={work}",
         f"-DDYNO_ROOT={infra.DYNO_ROOT}",
         f"-DDYNO_BUILD={infra.DYNO_BUILD}",
+        f"-DRISCV_PREFIX={infra.RISCV_PREFIX}",
     ]
     error = run_step(configure, work / "cosim_cmake.log", work, timeout)
     if error:
@@ -165,8 +166,8 @@ def build_riscv_tests(work, timeout, jobs):
         "-C",
         "isa",
         "XLEN=32",
-        "RISCV_PREFIX=riscv32-elf-",
-        "RISCV_GCC=riscv32-elf-gcc",
+        f"RISCV_PREFIX={infra.RISCV_PREFIX}",
+        f"RISCV_GCC={infra.RISCV_GCC}",
         "-j",
         str(jobs),
         *targets,
@@ -192,7 +193,7 @@ def build_soomrv_program(work, timeout):
         (REPO / "test_programs/virtual_mem.s", program, work / "virtual_mem_as.log"),
     ):
         error = run_step(
-            ["riscv32-elf-as", *AS_FLAGS, "-o", str(obj), str(source)],
+            [infra.RISCV_AS, *AS_FLAGS, "-o", str(obj), str(source)],
             log,
             work,
             timeout,
@@ -200,7 +201,7 @@ def build_soomrv_program(work, timeout):
         if error:
             return error
     link_args = [
-        "riscv32-elf-ld",
+        *infra.RISCV_LD,
         "--no-warn-rwx-segments",
         "-T",
         str(REPO / "linker.ld"),
@@ -380,9 +381,13 @@ def tasks(args):
 
     def final_task(results):
         sim = infra.aggregate_programs(
-            [results[name].data for name in test_names], "sim_run"
+            infra.program_jobs(results, test_names), "sim_run"
         )
-        synth = {tech: results[name].data for tech, name in synth_names.items()}
+        synth = {
+            tech: results[name].data
+            for tech, name in synth_names.items()
+            if name in results
+        }
         target = infra.TargetResult(NAME, synth, sim, None, None, infra.PASSED)
         target.status = infra.target_status(target)
         return infra.Result(status=target.status, data=target)
